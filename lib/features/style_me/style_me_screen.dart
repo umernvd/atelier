@@ -6,7 +6,6 @@ class StyleMeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('STYLE ME')),
       body: const Center(
         child: Text(
           'LLM Chat Interface Goes Here',
