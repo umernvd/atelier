@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'core/theme/theme.dart';
 import 'core/router/router.dart';
 
@@ -18,12 +19,18 @@ class AtelierApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp.router(
-      title: 'Atelier',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme
-          .lightTheme, // This applies the Pale Butterscotch & Green globally
-      routerConfig: appRouter, // This handles the Onboarding and Bottom Nav
+    return ScreenUtilInit(
+      designSize: const Size(390, 844),
+      minTextAdapt: true,
+      splitScreenMode: true,
+      builder: (context, child) {
+        return MaterialApp.router(
+          title: 'Atelier',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          routerConfig: appRouter,
+        );
+      },
     );
   }
 }
