@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../widgets/atelier_header.dart';
 import '../../features/capture/capture_screen.dart';
 import '../../features/closet/closet_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
@@ -15,6 +16,7 @@ class AppNavigationShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: const AtelierHeader(),
       body: navigationShell,
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -95,6 +97,12 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: '/capture',
               builder: (context, state) => const CaptureScreen(),
+              routes: [
+                GoRoute(
+                  path: 'result',
+                  builder: (context, state) => const CaptureResultScreen(),
+                ),
+              ],
             ),
           ],
         ),
@@ -118,4 +126,3 @@ final GoRouter appRouter = GoRouter(
     ),
   ],
 );
-

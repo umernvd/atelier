@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/brutalist_button.dart';
@@ -57,66 +58,6 @@ class _ClosetScreenState extends State<ClosetScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.canvas,
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(70),
-        child: Container(
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppTheme.ink, width: 3)),
-            boxShadow: [BoxShadow(color: AppTheme.ink, offset: Offset(0, 4))],
-          ),
-          child: AppBar(
-            backgroundColor: AppTheme.canvas,
-            elevation: 0,
-            leading: IconButton(
-              icon: const Icon(Icons.menu, color: AppTheme.ink, size: 32),
-              onPressed: () {},
-            ),
-            title: Text(
-              'ATELIER',
-              style: GoogleFonts.spaceGrotesk(
-                color: AppTheme.ink,
-                fontWeight: FontWeight.w900,
-                fontSize: 28,
-                letterSpacing: -1.0,
-              ),
-            ),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(
-                  right: 16.0,
-                  top: 12,
-                  bottom: 12,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border.all(color: AppTheme.ink, width: 2),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.wb_sunny,
-                        color: AppTheme.primary,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '22°C',
-                        style: GoogleFonts.spaceGrotesk(
-                          color: AppTheme.ink,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
       body: isClosetEmpty ? _buildEmptyState() : _buildPopulatedState(),
       floatingActionButton: isClosetEmpty
           ? null
@@ -297,14 +238,29 @@ class _ClosetScreenState extends State<ClosetScreen> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          Image.network(
-                            item.imageUrl,
+                          CachedNetworkImage(
+                            imageUrl: item.imageUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: Colors.grey[200],
-                                  child: const Icon(Icons.image_not_supported),
+                            placeholder: (context, url) => Container(
+                              color: AppTheme.canvas,
+                              child: const Center(
+                                child: SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(
+                                    color: AppTheme.ink,
+                                    strokeWidth: 3,
+                                  ),
                                 ),
+                              ),
+                            ),
+                            errorWidget: (context, url, error) => Container(
+                              color: Colors.grey[200],
+                              child: const Icon(
+                                Icons.image_not_supported,
+                                color: AppTheme.ink,
+                              ),
+                            ),
                           ),
                           if (item.isNew)
                             Positioned(
