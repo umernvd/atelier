@@ -45,5 +45,11 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Atelier uses the camera to capture clothing items for your digital closet.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Atelier needs photo library access so you can select outfit images.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Atelier may save processed outfit photos to your library.</string>
 </dict>
 </plist>
