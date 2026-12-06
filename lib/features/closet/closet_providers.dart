@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/models/clothing_item.dart';
+import '../../core/providers/auth_providers.dart';
+import '../../core/services/closet_cache_service.dart';
 import 'closet_controller.dart';
 
 /// Filter categories for closet
@@ -67,13 +69,13 @@ class ClosetFilters {
 
   @override
   int get hashCode => Object.hash(
-        searchQuery,
-        Object.hashAll(categories),
-        Object.hashAll(colors),
-        Object.hashAll(seasons),
-        Object.hashAll(fabrics),
-        sortBy,
-      );
+    searchQuery,
+    Object.hashAll(categories),
+    Object.hashAll(colors),
+    Object.hashAll(seasons),
+    Object.hashAll(fabrics),
+    sortBy,
+  );
 
   bool _listEquals(List<String> a, List<String> b) {
     if (a.length != b.length) return false;
@@ -89,7 +91,8 @@ class ClosetFiltersNotifier extends Notifier<ClosetFilters> {
   @override
   ClosetFilters build() => const ClosetFilters();
 
-  void setSearchQuery(String query) => state = state.copyWith(searchQuery: query);
+  void setSearchQuery(String query) =>
+      state = state.copyWith(searchQuery: query);
 
   void toggleCategory(String category) {
     final cats = List<String>.from(state.categories);
@@ -141,9 +144,10 @@ class ClosetFiltersNotifier extends Notifier<ClosetFilters> {
   void clearFabricFilters() => state = state.copyWith(fabrics: []);
 }
 
-final closetFiltersProvider = NotifierProvider<ClosetFiltersNotifier, ClosetFilters>(
-  ClosetFiltersNotifier.new,
-);
+final closetFiltersProvider =
+    NotifierProvider<ClosetFiltersNotifier, ClosetFilters>(
+      ClosetFiltersNotifier.new,
+    );
 
 /// Selection state for multi-select mode
 class ClosetSelectionNotifier extends Notifier<Set<String>> {
@@ -167,8 +171,14 @@ class ClosetSelectionNotifier extends Notifier<Set<String>> {
   void clear() => state = {};
 }
 
-final closetSelectionProvider = NotifierProvider<ClosetSelectionNotifier, Set<String>>(
-  ClosetSelectionNotifier.new,
+final closetSelectionProvider =
+    NotifierProvider<ClosetSelectionNotifier, Set<String>>(
+      ClosetSelectionNotifier.new,
+    );
+
+/// Tracks IDs of items that have been swiped away but not yet confirmed deleted by the backend.
+final optimisticallyDeletedIdsProvider = StateProvider<Set<String>>(
+  (ref) => {},
 );
 
 /// Filtered and sorted closet items (derived from closetControllerProvider + filters)
@@ -184,7 +194,10 @@ final filteredClosetProvider = Provider.autoDispose<List<ClothingItem>>((ref) {
 });
 
 /// Apply all filters and sorting to items
-List<ClothingItem> _applyFilters(List<ClothingItem> items, ClosetFilters filters) {
+List<ClothingItem> _applyFilters(
+  List<ClothingItem> items,
+  ClosetFilters filters,
+) {
   var result = List<ClothingItem>.from(items);
 
   // Search query (case-insensitive, matches category, color, fabric, season)
@@ -211,23 +224,44 @@ List<ClothingItem> _applyFilters(List<ClothingItem> items, ClosetFilters filters
 
   // Color filter
   if (filters.colors.isNotEmpty) {
-    result = result.where((item) =>
-        (item.color ?? '').isNotEmpty &&
-        filters.colors.any((c) => (item.color ?? '').toLowerCase().contains(c.toLowerCase()))).toList();
+    result = result
+        .where(
+          (item) =>
+              (item.color ?? '').isNotEmpty &&
+              filters.colors.any(
+                (c) =>
+                    (item.color ?? '').toLowerCase().contains(c.toLowerCase()),
+              ),
+        )
+        .toList();
   }
 
   // Season filter
   if (filters.seasons.isNotEmpty) {
-    result = result.where((item) =>
-        (item.season ?? '').isNotEmpty &&
-        filters.seasons.any((s) => (item.season ?? '').toLowerCase().contains(s.toLowerCase()))).toList();
+    result = result
+        .where(
+          (item) =>
+              (item.season ?? '').isNotEmpty &&
+              filters.seasons.any(
+                (s) =>
+                    (item.season ?? '').toLowerCase().contains(s.toLowerCase()),
+              ),
+        )
+        .toList();
   }
 
   // Fabric filter
   if (filters.fabrics.isNotEmpty) {
-    result = result.where((item) =>
-        (item.fabric ?? '').isNotEmpty &&
-        filters.fabrics.any((f) => (item.fabric ?? '').toLowerCase().contains(f.toLowerCase()))).toList();
+    result = result
+        .where(
+          (item) =>
+              (item.fabric ?? '').isNotEmpty &&
+              filters.fabrics.any(
+                (f) =>
+                    (item.fabric ?? '').toLowerCase().contains(f.toLowerCase()),
+              ),
+        )
+        .toList();
   }
 
   // Sort
@@ -250,7 +284,8 @@ List<ClothingItem> _applyFilters(List<ClothingItem> items, ClosetFilters filters
     case ClosetSortBy.custom:
       // Sort by sort_order then created_at (handled by DB query)
       result.sort((a, b) {
-        if (a.sortOrder != b.sortOrder) return a.sortOrder.compareTo(b.sortOrder);
+        if (a.sortOrder != b.sortOrder)
+          return a.sortOrder.compareTo(b.sortOrder);
         return b.createdAt.compareTo(a.createdAt);
       });
       break;
@@ -262,26 +297,48 @@ List<ClothingItem> _applyFilters(List<ClothingItem> items, ClosetFilters filters
 /// Extract category keywords from free-text category field
 List<String> _extractCategories(String category) {
   final keywords = <String>{};
-  if (category.contains('shirt') || category.contains('top') || category.contains('blouse') ||
-      category.contains('t-shirt') || category.contains('tee')) {
+  if (category.contains('shirt') ||
+      category.contains('top') ||
+      category.contains('blouse') ||
+      category.contains('t-shirt') ||
+      category.contains('tee')) {
     keywords.add('tops');
   }
-  if (category.contains('pant') || category.contains('jean') || category.contains('trouser') ||
-      category.contains('short') || category.contains('skirt') || category.contains('bottom')) {
+  if (category.contains('pant') ||
+      category.contains('jean') ||
+      category.contains('trouser') ||
+      category.contains('short') ||
+      category.contains('skirt') ||
+      category.contains('bottom')) {
     keywords.add('bottoms');
   }
-  if (category.contains('shoe') || category.contains('sneaker') || category.contains('boot') ||
-      category.contains('heel') || category.contains('sandal') || category.contains('loafer')) {
+  if (category.contains('shoe') ||
+      category.contains('sneaker') ||
+      category.contains('boot') ||
+      category.contains('heel') ||
+      category.contains('sandal') ||
+      category.contains('loafer')) {
     keywords.add('shoes');
   }
-  if (category.contains('bag') || category.contains('purse') || category.contains('accessory') ||
-      category.contains('jewel') || category.contains('watch') || category.contains('belt') ||
-      category.contains('hat') || category.contains('scarf') || category.contains('glove')) {
+  if (category.contains('bag') ||
+      category.contains('purse') ||
+      category.contains('accessory') ||
+      category.contains('jewel') ||
+      category.contains('watch') ||
+      category.contains('belt') ||
+      category.contains('hat') ||
+      category.contains('scarf') ||
+      category.contains('glove')) {
     keywords.add('accessories');
   }
-  if (category.contains('jacket') || category.contains('coat') || category.contains('blazer') ||
-      category.contains('hoodie') || category.contains('sweater') || category.contains('cardigan') ||
-      category.contains('outerwear') || category.contains('vest')) {
+  if (category.contains('jacket') ||
+      category.contains('coat') ||
+      category.contains('blazer') ||
+      category.contains('hoodie') ||
+      category.contains('sweater') ||
+      category.contains('cardigan') ||
+      category.contains('outerwear') ||
+      category.contains('vest')) {
     keywords.add('outerwear');
   }
   if (keywords.isEmpty && category.isNotEmpty) {
@@ -291,7 +348,9 @@ List<String> _extractCategories(String category) {
 }
 
 /// Available filter options (derived from current closet items)
-final closetFilterOptionsProvider = Provider.autoDispose<ClosetFilterOptions>((ref) {
+final closetFilterOptionsProvider = Provider.autoDispose<ClosetFilterOptions>((
+  ref,
+) {
   final itemsAsync = ref.watch(closetControllerProvider);
   return itemsAsync.when(
     data: (items) => _computeFilterOptions(items),
@@ -340,7 +399,9 @@ ClosetFilterOptions _computeFilterOptions(List<ClothingItem> items) {
 }
 
 /// Reorder controller for drag-drop
-final closetReorderProvider = Provider<ClosetReorderActions>((ref) => ClosetReorderActions(ref));
+final closetReorderProvider = Provider<ClosetReorderActions>(
+  (ref) => ClosetReorderActions(ref),
+);
 
 class ClosetReorderActions {
   final Ref _ref;
@@ -378,31 +439,62 @@ class ClosetReorderActions {
 }
 
 /// Selection actions for bulk operations
-final closetSelectionActionsProvider = Provider<ClosetSelectionActions>((ref) => ClosetSelectionActions(ref));
+final closetSelectionActionsProvider = Provider<ClosetSelectionActions>(
+  (ref) => ClosetSelectionActions(ref),
+);
 
 class ClosetSelectionActions {
   final Ref _ref;
   ClosetSelectionActions(this._ref);
 
-  Future<void> deleteSelected() async {
-    final selectedIds = _ref.read(closetSelectionProvider);
-    if (selectedIds.isEmpty) return;
+  Future<void> deleteSelected([Iterable<String>? ids]) async {
+    final selection = _ref.read(closetSelectionProvider);
+    final idsToDelete = ids ?? selection;
+    if (idsToDelete.isEmpty) return;
 
+    final idsToDeleteList = idsToDelete.toList();
+
+    // 1. Delete from backend
     await Supabase.instance.client
         .from('clothing_items')
         .delete()
-        .inFilter('id', selectedIds.toList());
+        .inFilter('id', idsToDeleteList);
 
+    // 2. Update the cache to remove deleted items
+    final userId = _ref.read(authUserIdProvider);
+    if (userId != null) {
+      final cachedList = await ClosetCacheService.load(userId);
+      if (cachedList != null) {
+        final updatedCache = cachedList
+            .where(
+              (item) => item.id != null && !idsToDeleteList.contains(item.id),
+            )
+            .toList();
+        if (updatedCache.isEmpty) {
+          await ClosetCacheService.clear(userId: userId);
+        } else {
+          await ClosetCacheService.save(userId, updatedCache);
+        }
+      }
+    }
+
+    // 3. Invalidate to trigger a fresh fetch
     _ref.invalidate(closetControllerProvider);
-    _ref.read(closetSelectionProvider.notifier).clear();
+    if (ids == null) {
+      _ref.read(closetSelectionProvider.notifier).clear();
+    }
   }
 
   Future<void> exportSelected() async {
     final selectedIds = _ref.read(closetSelectionProvider);
     if (selectedIds.isEmpty) return;
 
-    _ref.read(closetControllerProvider).asData?.value
-        .where((i) => i.id != null && selectedIds.contains(i.id)).toList();
+    _ref
+        .read(closetControllerProvider)
+        .asData
+        ?.value
+        .where((i) => i.id != null && selectedIds.contains(i.id))
+        .toList();
 
     // TODO: Implement export logic with share_plus
   }

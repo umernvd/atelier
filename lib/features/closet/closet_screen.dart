@@ -45,6 +45,13 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
     final selection = ref.watch(closetSelectionProvider);
     final inSelectionMode = selection.isNotEmpty;
 
+    // Listen for closetControllerProvider to complete (backend confirms new list)
+    ref.listen(closetControllerProvider, (previous, next) {
+      if (next.hasValue) {
+        ref.read(optimisticallyDeletedIdsProvider.notifier).state = {};
+      }
+    });
+
     // Sync search controller with filter state
     if (_searchController.text != filters.searchQuery) {
       _searchController.text = filters.searchQuery;
@@ -325,12 +332,9 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
             ),
             const SizedBox(height: 16),
           ],
-
-          // Sort dropdown
-          _buildSortDropdown(filters.sortBy),
-        ],
-      ),
-    );
+        ], // <-- Properly closes `children: [`
+      ), // <-- Closes `Column(`
+    ); // <-- Closes `AnimatedContainer(`
   }
 
   Widget _buildChipGroup({
@@ -392,8 +396,10 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
                 ref.read(closetFiltersProvider.notifier).setSortBy(value!),
             decoration: InputDecoration(
               isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 14,
+              ),
               border: InputBorder.none,
               filled: false,
             ),
@@ -588,7 +594,8 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
   Widget _buildErrorSliver() {
     return SliverFillRemaining(
       child: EmptyStates.error(
-        message: 'We could not load your closet. '
+        message:
+            'We could not load your closet. '
             'Check your connection and try again.',
         onRetry: () => ref.invalidate(closetControllerProvider),
       ),
@@ -604,7 +611,16 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
 
   // ===== Grid =====
   Widget _buildGridSliver(List<ClothingItem> filtered, bool inSelectionMode) {
-    if (filtered.isEmpty) {
+    final optimisticallyDeleted = ref.watch(optimisticallyDeletedIdsProvider);
+
+    // Filter out items that have been optimistically deleted
+    final visibleItems = filtered
+        .where(
+          (item) => item.id != null && !optimisticallyDeleted.contains(item.id),
+        )
+        .toList();
+
+    if (visibleItems.isEmpty) {
       return SliverFillRemaining(
         child: EmptyStates.noItems(
           onAddItem: () {
@@ -630,9 +646,9 @@ class _ClosetScreenState extends ConsumerState<ClosetScreen> {
           childAspectRatio: 0.6,
         ),
         delegate: SliverChildBuilderDelegate((context, index) {
-          final item = filtered[index];
+          final item = visibleItems[index];
           return _GridItem(item: item, inSelectionMode: inSelectionMode);
-        }, childCount: filtered.length),
+        }, childCount: visibleItems.length),
       ),
     );
   }
@@ -871,10 +887,7 @@ class _EditItemDialogState extends State<_EditItemDialog> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: AppTheme.primary,
-                border: Border.all(
-                  color: AppTheme.ink,
-                  width: 3,
-                ),
+                border: Border.all(color: AppTheme.ink, width: 3),
                 boxShadow: const [
                   BoxShadow(color: AppTheme.ink, offset: Offset(4, 4)),
                 ],
@@ -958,152 +971,219 @@ class _GridItem extends ConsumerWidget {
         : AppTheme.ink;
 
     return RepaintBoundary(
-      child: Stack(
-        children: [
-          GestureDetector(
-            onTap: inSelectionMode
-                ? () {
-                    ref.read(closetSelectionProvider.notifier).toggle(item.id!);
-                  }
-                : () => _showEditDialogStatic(context, item, ref),
-            onLongPress: !inSelectionMode
-                ? () {
-                    ref.read(closetSelectionProvider.notifier).selectAll({
-                      item.id!,
-                    });
-                  }
-                : null,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border.all(color: borderColor, width: borderWidth),
-                boxShadow: [
-                  BoxShadow(color: shadowColor, offset: const Offset(4, 4)),
-                ],
+      child: Dismissible(
+        key: Key(item.id ?? UniqueKey().toString()),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          color: Colors.red.shade700,
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 20),
+          child: const Icon(Icons.delete, color: Colors.white, size: 28),
+        ),
+        confirmDismiss: (direction) async {
+          return await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: AppTheme.canvas,
+              shape: const RoundedRectangleBorder(
+                side: BorderSide(color: AppTheme.ink, width: 3),
+                borderRadius: BorderRadius.zero,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Top Half: Image
-                  Expanded(
-                    flex: 3,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (item.imagePath != null &&
-                            item.imagePath!.isNotEmpty)
-                          ClothingImage(
-                            path: item.imagePath,
-                            fit: BoxFit.cover,
-                            placeholder: const Center(
-                              child: CircularProgressIndicator(
+              title: Text(
+                'DELETE ITEM?',
+                style: GoogleFonts.spaceGrotesk(
+                  fontWeight: FontWeight.w900,
+                  color: AppTheme.secondary,
+                ),
+              ),
+              content: Text(
+                'This action cannot be undone.',
+                style: GoogleFonts.plusJakartaSans(color: AppTheme.ink),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(
+                    'CANCEL',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.ink.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(
+                    'DELETE',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.secondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+        onDismissed: (direction) {
+          if (item.id != null) {
+            // 1. Optimistically remove from UI
+            final currentDeleted = ref.read(optimisticallyDeletedIdsProvider);
+            ref.read(optimisticallyDeletedIdsProvider.notifier).state = {
+              ...currentDeleted,
+              item.id!,
+            };
+
+            // 2. Trigger backend deletion
+            ref.read(closetSelectionActionsProvider).deleteSelected([item.id!]);
+          }
+        },
+        child: Stack(
+          children: [
+            GestureDetector(
+              onTap: inSelectionMode
+                  ? () {
+                      ref
+                          .read(closetSelectionProvider.notifier)
+                          .toggle(item.id!);
+                    }
+                  : () => _showEditDialogStatic(context, item, ref),
+              onLongPress: !inSelectionMode
+                  ? () {
+                      ref
+                          .read(closetSelectionProvider.notifier)
+                          .toggle(item.id!);
+                    }
+                  : null,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: borderColor, width: borderWidth),
+                  boxShadow: [
+                    BoxShadow(color: shadowColor, offset: const Offset(4, 4)),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Top Half: Image
+                    Expanded(
+                      flex: 3,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (item.imagePath != null &&
+                              item.imagePath!.isNotEmpty)
+                            ClothingImage(
+                              path: item.imagePath,
+                              fit: BoxFit.cover,
+                              placeholder: const Center(
+                                child: CircularProgressIndicator(
+                                  color: AppTheme.ink,
+                                ),
+                              ),
+                              errorWidget: const Icon(
+                                Icons.broken_image_outlined,
+                                color: AppTheme.ink,
+                              ),
+                            )
+                          else
+                            Container(
+                              color: AppTheme.canvas,
+                              child: const Icon(
+                                Icons.image_not_supported,
                                 color: AppTheme.ink,
                               ),
                             ),
-                            errorWidget: const Icon(
-                              Icons.broken_image_outlined,
-                              color: AppTheme.ink,
-                            ),
-                          )
-                        else
-                          Container(
-                            color: AppTheme.canvas,
-                            child: const Icon(
-                              Icons.image_not_supported,
-                              color: AppTheme.ink,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Divider(
-                    height: 3,
-                    thickness: 3,
-                    color: AppTheme.ink,
-                  ),
-                  // Bottom Half: Details
-                  Expanded(
-                    flex: 2,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12.0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  displayName.isEmpty ? 'CLOTHING ITEM' : displayName,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.ink,
-                                    height: 1.1,
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.secondary,
-                                  border: Border.all(color: AppTheme.ink, width: 2),
-                                ),
-                                child: Text(
-                                  categoryTag,
-                                  style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    letterSpacing: 1.0,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
                         ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          // Selection checkbox overlay
-          if (inSelectionMode)
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? Colors.red.shade700
-                      : Colors.white,
-                  border: Border.all(
-                    color: isSelected
-                        ? Colors.red.shade700
-                        : AppTheme.ink,
-                    width: 3,
-                  ),
-                  shape: BoxShape.circle,
+                    Divider(height: 3, thickness: 3, color: AppTheme.ink),
+                    // Bottom Half: Details
+                    Expanded(
+                      flex: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12.0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    displayName.isEmpty
+                                        ? 'CLOTHING ITEM'
+                                        : displayName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.ink,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.secondary,
+                                    border: Border.all(
+                                      color: AppTheme.ink,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    categoryTag,
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                      letterSpacing: 1.0,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                child: isSelected
-                    ? const Icon(Icons.check, color: Colors.white, size: 16)
-                    : null,
               ),
             ),
-        ],
-      ),
-    );
+            // Selection checkbox overlay
+            if (inSelectionMode)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: isSelected ? Colors.red.shade700 : Colors.white,
+                    border: Border.all(
+                      color: isSelected ? Colors.red.shade700 : AppTheme.ink,
+                      width: 3,
+                    ),
+                    shape: BoxShape.circle,
+                  ),
+                  child: isSelected
+                      ? const Icon(Icons.check, color: Colors.white, size: 16)
+                      : null,
+                ),
+              ),
+          ], // <-- Closes Stack children
+        ), // <-- Closes Stack(
+      ), // <-- Closes Dismissible(
+    ); // <-- Closes RepaintBoundary(
   }
 
   // Static helper to show edit dialog (avoids capturing context in widget)
