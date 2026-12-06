@@ -8,7 +8,7 @@ class AppTheme {
   static const Color secondary = Color(0xFFE05D36); // Burnt Terracotta
   static const Color ink = Color(0xFF000000); // Stark Black
 
-  // Global Theme
+  // Global Theme - Light only
   static ThemeData get lightTheme {
     return ThemeData(
       scaffoldBackgroundColor: canvas,
@@ -68,6 +68,94 @@ class AppTheme {
                 return 4; // 4px offset shadow otherwise
               }),
             ),
+      ),
+
+      // Input Decoration Theme (Light)
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: canvas,
+        // Kill ALL borders globally — individual widgets own the border
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        labelStyle: GoogleFonts.spaceGrotesk(color: ink.withValues(alpha: 0.6)),
+        hintStyle: GoogleFonts.spaceGrotesk(color: ink.withValues(alpha: 0.4)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      ),
+
+      // Dropdown Menu Theme (Light)
+      dropdownMenuTheme: DropdownMenuThemeData(
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: canvas,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          labelStyle: GoogleFonts.spaceGrotesk(color: ink.withValues(alpha: 0.6)),
+          hintStyle: GoogleFonts.spaceGrotesk(color: ink.withValues(alpha: 0.4)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        ),
+        textStyle: GoogleFonts.spaceGrotesk(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: ink,
+        ),
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStateProperty.all(canvas),
+          elevation: WidgetStateProperty.all(0),
+          side: WidgetStateProperty.all(const BorderSide(color: ink, width: 2)),
+          shape: WidgetStateProperty.all(
+            const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+          ),
+        ),
+      ),
+
+      // Popup Menu Theme (Light)
+      popupMenuTheme: PopupMenuThemeData(
+        color: canvas,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.zero,
+          side: BorderSide(color: ink, width: 2),
+        ),
+        textStyle: GoogleFonts.spaceGrotesk(
+          fontSize: 14,
+          fontWeight: FontWeight.bold,
+          color: ink,
+        ),
+      ),
+
+      // Chip Theme (Light)
+      chipTheme: ChipThemeData(
+        backgroundColor: canvas,
+        selectedColor: primary,
+        labelStyle: GoogleFonts.spaceGrotesk(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: ink,
+          letterSpacing: 0.8,
+        ),
+        secondaryLabelStyle: GoogleFonts.spaceGrotesk(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+          letterSpacing: 0.8,
+        ),
+        side: const BorderSide(color: ink, width: 2),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+
+      // Divider Theme
+      dividerTheme: const DividerThemeData(
+        color: ink,
+        thickness: 2,
       ),
     );
   }

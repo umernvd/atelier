@@ -1,75 +1,148 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:camera/camera.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../core/theme/theme.dart';
+import '../../core/providers/ai_providers.dart';
+import '../../core/services/ai_service.dart';
+import '../../core/services/guest_closet_service.dart';
 import '../../core/services/image_service.dart';
+import '../../core/theme/theme.dart';
 import '../../core/widgets/brutalist_button.dart';
+import '../../core/widgets/clothing_image.dart';
 import '../../core/widgets/neo_brutalist_control_button.dart';
+import '../../core/widgets/refreshable_list_view.dart';
+import 'bulk_import_dialog.dart';
+import 'capture_controller.dart';
 
-class CaptureScreen extends StatefulWidget {
+class CaptureScreen extends ConsumerStatefulWidget {
   const CaptureScreen({super.key});
 
   @override
-  State<CaptureScreen> createState() => _CaptureScreenState();
+  ConsumerState<CaptureScreen> createState() => _CaptureScreenState();
 }
 
-class _CaptureScreenState extends State<CaptureScreen> {
-  bool _isProcessing = false;
-  bool _isCaptured = false;
-  bool _isFlashOn = false;
+class _CaptureScreenState extends ConsumerState<CaptureScreen>
+    with WidgetsBindingObserver {
+  static const bool _useInAppCameraPreview = true;
+
   CameraController? _cameraController;
-  bool _isCameraReady = false;
-  String? _cameraError;
+  bool _cameraReady = false;
+  bool _cameraInitializing = false;
+  bool _isTakingPicture = false;
+  bool _isBulkImportOpen = false;
+  bool _flashOn = false;
+  bool? _wasTickerEnabled;
 
   @override
   void initState() {
     super.initState();
-    _initializeCamera();
+    WidgetsBinding.instance.addObserver(this);
+
+    // Delay camera init until first frame so branch visibility (TickerMode)
+    // is available; avoids starting camera when capture tab is offstage.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isCaptureBranchActive()) {
+        return;
+      }
+      unawaited(_initializeCamera());
+    });
   }
 
   @override
   void dispose() {
-    _cameraController?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_disposeCamera(updateState: false));
     super.dispose();
   }
 
-  void _showInfo(String message) {
-    if (!mounted) {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+
+    if (!_useInAppCameraPreview) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
+
+    final tickerEnabled = _isCaptureBranchActive();
+    final previous = _wasTickerEnabled;
+    _wasTickerEnabled = tickerEnabled;
+
+    if (previous == null) {
+      return;
+    }
+
+    if (previous && !tickerEnabled) {
+      unawaited(_disposeCamera(updateState: false));
+      return;
+    }
+
+    if (!previous && tickerEnabled) {
+      unawaited(_initializeCamera());
+    }
   }
 
-  void _handleBackNavigation() {
-    context.go('/closet');
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_useInAppCameraPreview) {
+      return;
+    }
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      unawaited(_disposeCamera(updateState: false));
+      return;
+    }
+
+    if (state == AppLifecycleState.resumed) {
+      if (_isCaptureBranchActive()) {
+        unawaited(_initializeCamera());
+      }
+    }
   }
+
+  bool _isCaptureBranchActive() => TickerMode.valuesOf(context).enabled;
 
   Future<void> _initializeCamera() async {
+    if (!_useInAppCameraPreview || _cameraInitializing || _cameraReady) {
+      return;
+    }
+
+    setState(() {
+      _cameraInitializing = true;
+    });
+
     try {
       final cameras = await availableCameras();
       if (cameras.isEmpty) {
-        setState(() {
-          _cameraError = 'No camera available on this device.';
-          _isCameraReady = false;
-        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No camera is available on this device.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          setState(() {
+            _cameraInitializing = false;
+          });
+        }
         return;
       }
 
-      final preferredCamera = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
+      final rear = cameras.firstWhere(
+        (camera) => camera.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
 
       final controller = CameraController(
-        preferredCamera,
-        ResolutionPreset.medium,
+        rear,
+        ResolutionPreset.high,
         enableAudio: false,
       );
 
@@ -83,138 +156,340 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
       setState(() {
         _cameraController = controller;
-        _isCameraReady = true;
-        _cameraError = null;
-        _isFlashOn = false;
+        _cameraReady = true;
+        _cameraInitializing = false;
+        _flashOn = false;
       });
-    } catch (e, st) {
-      debugPrint('CaptureScreen._initializeCamera error: $e');
-      print(st);
+    } on CameraException catch (error) {
       if (!mounted) {
         return;
       }
+
       setState(() {
-        _cameraError =
-            'Camera unavailable. Please allow camera permission in settings.';
-        _isCameraReady = false;
+        _cameraReady = false;
+        _cameraInitializing = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Camera unavailable: ${error.description ?? error.code}',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _cameraReady = false;
+        _cameraInitializing = false;
       });
     }
   }
 
-  Future<void> _processAndNavigate(XFile file) async {
-    final compressedBytes = await ImageService().compressImage(file);
-    if (compressedBytes == null || compressedBytes.isEmpty || !mounted) {
-      _showInfo('Image could not be processed. Try another photo.');
-      return;
+  Future<void> _disposeCamera({bool updateState = true}) async {
+    final controller = _cameraController;
+    _cameraController = null;
+
+    if (updateState && mounted) {
+      setState(() {
+        _cameraReady = false;
+        _flashOn = false;
+      });
+    } else {
+      _cameraReady = false;
+      _cameraInitializing = false;
+      _flashOn = false;
     }
 
-    setState(() {
-      _isProcessing = true;
-    });
+    if (controller != null) {
+      await controller.dispose();
+    }
+  }
 
-    await Future<void>.delayed(const Duration(seconds: 2));
-
+  Future<void> _handleBackNavigation() async {
+    await _disposeCamera(updateState: false);
     if (!mounted) {
       return;
     }
-
-    setState(() {
-      _isProcessing = false;
-      _isCaptured = true;
-    });
-
-    await context.push('/capture/result');
-
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      _isCaptured = false;
-    });
+    context.go('/closet');
   }
 
-  Future<void> _handleGalleryFlow() async {
-    if (_isProcessing || _isCaptured) {
-      return;
+  String _getProcessingMessage(CaptureProcessingState stage) {
+    switch (stage) {
+      case CaptureProcessingState.compressing:
+        return 'Optimizing image...';
+      case CaptureProcessingState.removingBackground:
+        return 'Removing background...';
+      case CaptureProcessingState.uploading:
+        return 'Saving to your closet...';
+      default:
+        return 'Processing...';
     }
-
-    final file = await ImageService().captureImage(fromCamera: false);
-    if (file == null || !mounted) {
-      _showInfo('No image selected or permission was denied.');
-      return;
-    }
-
-    await _processAndNavigate(file);
   }
 
-  Future<void> _handleCaptureFlow() async {
-    if (_isProcessing || _isCaptured) {
+  String _getStageProgress(CaptureProcessingState stage) {
+    switch (stage) {
+      case CaptureProcessingState.compressing:
+        return 'Step 1 of 3';
+      case CaptureProcessingState.removingBackground:
+        return 'Step 2 of 3';
+      case CaptureProcessingState.uploading:
+        return 'Step 3 of 3';
+      default:
+        return '';
+    }
+  }
+
+  Widget _buildProcessingOverlay(
+    BuildContext context,
+    CaptureProcessingState stage,
+  ) {
+    return Container(
+      color: AppTheme.ink.withValues(alpha: 0.72),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(
+              color: AppTheme.primary,
+              strokeWidth: 3,
+            ),
+            const SizedBox(height: 20),
+            Text(
+              _getProcessingMessage(stage),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: AppTheme.canvas,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.5,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _getStageProgress(stage),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppTheme.canvas.withValues(alpha: 0.7),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _processPickerCapture({required bool fromCamera}) async {
+    final current = ref.read(captureControllerProvider);
+    if (current.stage != CaptureProcessingState.idle) {
+      return;
+    }
+
+    await ref
+        .read(captureControllerProvider.notifier)
+        .processCapture(fromCamera: fromCamera);
+
+    await _handlePostProcessingResult();
+  }
+
+  Future<void> _processInAppCameraCapture() async {
+    if (!_useInAppCameraPreview || _isTakingPicture) {
+      return;
+    }
+
+    final current = ref.read(captureControllerProvider);
+    if (current.stage != CaptureProcessingState.idle) {
       return;
     }
 
     final controller = _cameraController;
-    if (controller == null || !controller.value.isInitialized) {
-      _showInfo('Camera is not ready yet.');
+    if (!_cameraReady ||
+        controller == null ||
+        !controller.value.isInitialized) {
+      await _processPickerCapture(fromCamera: true);
       return;
     }
 
+    setState(() {
+      _isTakingPicture = true;
+    });
+
+    // Resolve the container-scoped notifier before awaiting: a WidgetRef is
+    // unusable once this branch is disposed (e.g. tab switch while capturing).
+    final captureController = ref.read(captureControllerProvider.notifier);
+
     try {
       final file = await controller.takePicture();
-      await _processAndNavigate(file);
-    } catch (e, st) {
-      debugPrint('CaptureScreen._handleCaptureFlow error: $e');
-      print(st);
-      _showInfo('Failed to capture image. Please try again.');
+      await captureController.processCapturedFile(file);
+    } on CameraException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Capture failed: ${error.description ?? error.code}'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isTakingPicture = false;
+        });
+      }
+    }
+
+    await _handlePostProcessingResult();
+  }
+
+  Future<void> _handlePostProcessingResult() async {
+    if (!context.mounted) {
+      return;
+    }
+
+    final nextState = ref.read(captureControllerProvider);
+    if (nextState.stage == CaptureProcessingState.error) {
+      return;
+    }
+
+    if (nextState.stage != CaptureProcessingState.complete ||
+        !nextState.isCaptured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to process image. Please try again.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    await _disposeCamera(updateState: false);
+    if (!mounted) {
+      return;
+    }
+
+    final captureController = ref.read(captureControllerProvider.notifier);
+
+    await context.push('/capture/result');
+    captureController.clearCapturedFlag();
+  }
+
+  Future<void> _startBulkImport() async {
+    // The picker and the progress dialog are modal; a second tap while they
+    // are open would start a second batch.
+    if (_isBulkImportOpen) return;
+    _isBulkImportOpen = true;
+    try {
+      final result = await runBulkImportFlow(context, ref);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message),
+          behavior: SnackBarBehavior.floating,
+          action: result.saved > 0
+              ? SnackBarAction(
+                  label: 'VIEW',
+                  onPressed: () => context.go('/closet'),
+                )
+              : null,
+        ),
+      );
+      if (result.saved > 0) {
+        context.go('/closet');
+      }
+    } finally {
+      _isBulkImportOpen = false;
     }
   }
 
   Future<void> _toggleFlash() async {
     final controller = _cameraController;
-    if (controller == null || !controller.value.isInitialized) {
-      _showInfo('Camera is not ready yet.');
+    if (!_useInAppCameraPreview || controller == null || !_cameraReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Flash is unavailable right now.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
       return;
     }
 
     try {
-      final nextFlashMode = _isFlashOn ? FlashMode.off : FlashMode.torch;
-      await controller.setFlashMode(nextFlashMode);
+      final nextFlashOn = !_flashOn;
+      await controller.setFlashMode(
+        nextFlashOn ? FlashMode.torch : FlashMode.off,
+      );
+
       if (!mounted) {
         return;
       }
+
       setState(() {
-        _isFlashOn = !_isFlashOn;
+        _flashOn = nextFlashOn;
       });
-      _showInfo(
-        _isFlashOn
-            ? 'Flash enabled for next capture.'
-            : 'Flash disabled for next capture.',
+    } on CameraException {
+      if (!mounted) {
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Flash is not supported on this camera.'),
+          duration: Duration(seconds: 2),
+        ),
       );
-    } catch (e, st) {
-      debugPrint('CaptureScreen._toggleFlash error: $e');
-      print(st);
-      _showInfo('Flash is not available on this device.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<CaptureState>(captureControllerProvider, (previous, next) {
+      if (next.stage == CaptureProcessingState.error &&
+          previous?.stage != CaptureProcessingState.error &&
+          context.mounted) {
+        final message =
+            next.errorMessage ?? 'Image processing failed. Please try again.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppTheme.secondary,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+
+        // Return to idle so controls are enabled again.
+        ref.read(captureControllerProvider.notifier).clearCapturedFlag();
+      }
+    });
+
+    final state = ref.watch(captureControllerProvider);
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) {
           return;
         }
-        _handleBackNavigation();
+        unawaited(_handleBackNavigation());
       },
       child: Scaffold(
         backgroundColor: AppTheme.canvas,
-        body: _buildViewfinderState(),
+        body: RefreshableListView(
+          onRefresh: () async => ref.invalidate(captureControllerProvider),
+          enabled: false, // Camera view doesn't scroll, but keep for future
+          child: _buildViewfinderState(context, state),
+        ),
       ),
     );
   }
 
-  Widget _buildViewfinderState() {
+  Widget _buildViewfinderState(BuildContext context, CaptureState state) {
+    final controlsDisabled = state.isProcessing;
+
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 32.h),
       child: Column(
@@ -232,10 +507,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (_isCameraReady && _cameraController != null)
-                    Positioned.fill(
-                      child: ClipRect(child: CameraPreview(_cameraController!)),
-                    )
+                  if (_cameraReady && _cameraController != null)
+                    CameraPreview(_cameraController!)
                   else
                     Center(
                       child: Column(
@@ -248,7 +521,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           ),
                           SizedBox(height: 12.h),
                           Text(
-                            _cameraError ?? 'Opening camera...',
+                            _cameraInitializing
+                                ? 'Starting camera...'
+                                : 'Camera preview unavailable',
                             textAlign: TextAlign.center,
                             style: GoogleFonts.spaceGrotesk(
                               color: Colors.white,
@@ -273,29 +548,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       ),
                     ),
                   ),
-                  if (_isProcessing)
-                    Container(
-                      color: Colors.black54,
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 3,
-                            ),
-                            SizedBox(height: 14.h),
-                            Text(
-                              'AI Vision Processing...',
-                              style: GoogleFonts.spaceGrotesk(
-                                color: Colors.white,
-                                fontSize: 16.sp,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                  if (state.isProcessing)
+                    Positioned.fill(
+                      child: _buildProcessingOverlay(context, state.stage),
                     ),
                 ],
               ),
@@ -330,33 +585,80 @@ class _CaptureScreenState extends State<CaptureScreen> {
               ],
             ),
           ),
+          SizedBox(height: 12.h),
+          Opacity(
+            opacity: controlsDisabled ? 0.4 : 1.0,
+            child: GestureDetector(
+              onTap: controlsDisabled ? null : _startBulkImport,
+              child: Container(
+                width: double.infinity,
+                padding: EdgeInsets.symmetric(vertical: 10.h),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: AppTheme.ink, width: 3),
+                  boxShadow: const [
+                    BoxShadow(color: AppTheme.ink, offset: Offset(4, 4)),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.photo_library_outlined,
+                      size: 18.sp,
+                      color: AppTheme.ink,
+                    ),
+                    SizedBox(width: 8.w),
+                    Text(
+                      'IMPORT MANY FROM GALLERY',
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.ink,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           SizedBox(height: 24.h),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              NeoBrutalistControlButton(
-                icon: Icons.photo_library_outlined,
-                size: 64.w,
-                tooltip: 'Gallery',
-                semanticLabel: 'Open gallery',
-                onPressed: _isProcessing || _isCaptured
-                    ? () {}
-                    : () {
-                        _handleGalleryFlow();
-                      },
+              Opacity(
+                opacity: controlsDisabled ? 0.4 : 1.0,
+                child: NeoBrutalistControlButton(
+                  icon: Icons.photo_library_outlined,
+                  size: 64.w,
+                  tooltip: 'Gallery',
+                  semanticLabel: 'Open gallery',
+                  onPressed: controlsDisabled
+                      ? null
+                      : () {
+                          _processPickerCapture(fromCamera: false);
+                        },
+                ),
               ),
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16.w),
-                  child: _buildCaptureActionButton(),
+                  child: Opacity(
+                    opacity: controlsDisabled ? 0.4 : 1.0,
+                    child: _buildCaptureActionButton(context, state),
+                  ),
                 ),
               ),
-              NeoBrutalistControlButton(
-                icon: _isFlashOn ? Icons.flash_on : Icons.flash_off,
-                size: 64.w,
-                tooltip: _isFlashOn ? 'Flash on' : 'Flash off',
-                semanticLabel: 'Toggle flash',
-                onPressed: _toggleFlash,
+              Opacity(
+                opacity: controlsDisabled ? 0.4 : 1.0,
+                child: NeoBrutalistControlButton(
+                  icon: _flashOn ? Icons.flash_on : Icons.flash_off,
+                  size: 64.w,
+                  tooltip: _flashOn ? 'Turn flash off' : 'Turn flash on',
+                  semanticLabel: _flashOn ? 'Flash on' : 'Flash off',
+                  onPressed: controlsDisabled ? null : _toggleFlash,
+                ),
               ),
             ],
           ),
@@ -365,7 +667,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
     );
   }
 
-  Widget _buildCaptureActionButton() {
+  Widget _buildCaptureActionButton(BuildContext context, CaptureState state) {
     return SizedBox(
       height: 64.h,
       child: Container(
@@ -379,16 +681,23 @@ class _CaptureScreenState extends State<CaptureScreen> {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            onTap: _isProcessing || _isCaptured
+            onTap: state.isProcessing || _cameraInitializing || _isTakingPicture
                 ? null
                 : () {
-                    _handleCaptureFlow();
+                    if (_useInAppCameraPreview) {
+                      _processInAppCameraCapture();
+                      return;
+                    }
+
+                    _processPickerCapture(fromCamera: true);
                   },
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
             child: Center(
               child: Text(
-                'CAPTURE',
+                _cameraInitializing
+                    ? 'PREPARING...'
+                    : (_isTakingPicture ? 'CAPTURING...' : 'CAPTURE'),
                 style: GoogleFonts.spaceGrotesk(
                   color: Colors.white,
                   fontSize: 18.sp,
@@ -404,124 +713,408 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 }
 
-class CaptureResultScreen extends StatelessWidget {
+class CaptureResultScreen extends ConsumerStatefulWidget {
   const CaptureResultScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.canvas,
-      body: ListView(
-        padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 32.h),
-        children: [
-          Row(
-            children: [
-              IconButton(
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.go('/capture');
-                  }
-                },
-                icon: Icon(Icons.arrow_back, color: AppTheme.ink, size: 24.sp),
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(minWidth: 28.w, minHeight: 28.h),
-              ),
-              SizedBox(width: 8.w),
-              Text(
-                'AI RESULT',
-                style: GoogleFonts.spaceGrotesk(
-                  color: AppTheme.ink,
-                  fontSize: 20.sp,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
+  ConsumerState<CaptureResultScreen> createState() =>
+      _CaptureResultScreenState();
+}
+
+class _CaptureResultScreenState extends ConsumerState<CaptureResultScreen> {
+  bool _isSaving = false;
+  bool _isTagging = false;
+  bool _tagFailed = false;
+  String _tagMessage = '';
+  String _category = '';
+  String _color = '';
+  String _fabric = '';
+  String _season = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_autoTag());
+      }
+    });
+  }
+
+  Future<void> _autoTag({bool overwrite = false}) async {
+    if (isGuestUser(Supabase.instance.client.auth.currentUser)) {
+      setState(() {
+        _tagFailed = true;
+        _tagMessage = 'Create an account to use AI auto-tagging.';
+      });
+      return;
+    }
+    if (_isTagging) return;
+
+    final state = ref.read(captureControllerProvider);
+    var bytes = state.cleanImageBytes;
+
+    // Guest items may still be on disk if this screen was restored.
+    if ((bytes == null || bytes.isEmpty) &&
+        state.cleanImagePath != null &&
+        _isLocalPath(state.cleanImagePath!)) {
+      try {
+        bytes = await File(state.cleanImagePath!).readAsBytes();
+      } catch (_) {
+        bytes = null;
+      }
+    }
+
+    if (bytes == null || bytes.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _tagFailed = true;
+        _tagMessage = 'Auto-tag unavailable. Add tags manually.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isTagging = true;
+      _tagFailed = false;
+      _tagMessage = 'AI is reading this item...';
+    });
+
+    try {
+      final thumbnail =
+          await ImageService().createTaggingThumbnail(bytes) ?? bytes;
+      final tags = await ref
+          .read(aiServiceProvider)
+          .tagClothing(imageBytes: thumbnail)
+          .timeout(const Duration(seconds: 25));
+
+      if (!mounted) return;
+      setState(() {
+        if (overwrite || _category.trim().isEmpty) {
+          _category = tags.category;
+        }
+        if (overwrite || _color.trim().isEmpty) _color = tags.color;
+        if (overwrite || _fabric.trim().isEmpty) _fabric = tags.fabric;
+        if (overwrite || _season.trim().isEmpty) _season = tags.season;
+        _tagFailed = false;
+        _tagMessage = 'AI tags applied. Edit any field if needed.';
+      });
+    } on AIServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _tagFailed = true;
+        _tagMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _tagFailed = true;
+        _tagMessage = 'Auto-tag unavailable. Add tags manually.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isTagging = false);
+      }
+    }
+  }
+
+  static bool _isLocalPath(String value) {
+    if (value.startsWith('file://')) return true;
+    if (value.startsWith('/')) return true;
+    return RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value);
+  }
+
+  Future<void> _saveToCloset() async {
+    if (_isSaving) {
+      return;
+    }
+
+    final category = _category.trim().isEmpty ? 'Other' : _category.trim();
+    final color = _color.trim();
+    final fabric = _fabric.trim();
+    final season = _season.trim();
+
+    final state = ref.read(captureControllerProvider);
+    if (state.cleanImagePath == null || state.cleanImagePath!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No processed image available to save.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    final success = await ref
+        .read(captureControllerProvider.notifier)
+        .saveToCloset(
+          category: category,
+          color: color,
+          fabric: fabric,
+          season: season,
+        );
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _isSaving = false;
+    });
+
+    if (success) {
+      ref.read(captureControllerProvider.notifier).clearCapturedFlag();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Added to closet'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'VIEW',
+            onPressed: () => context.go('/closet'),
           ),
-          SizedBox(height: 20.h),
-          AspectRatio(
-            aspectRatio: 1,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border.all(color: AppTheme.ink, width: 3),
-                boxShadow: const [
-                  BoxShadow(color: AppTheme.ink, offset: Offset(4, 4)),
-                ],
+        ),
+      );
+      // Keep the capture loop warm for the next item.
+      context.go('/capture');
+      return;
+    }
+
+    final nextState = ref.read(captureControllerProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          nextState.errorMessage ?? 'Unable to save item. Please try again.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Widget _buildResultState(BuildContext context, CaptureState state) {
+    final cleanImagePath = state.cleanImagePath ?? '';
+
+    return ListView(
+      padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 32.h),
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/capture');
+                }
+              },
+              icon: Icon(Icons.arrow_back, color: AppTheme.ink, size: 24.sp),
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints(minWidth: 28.w, minHeight: 28.h),
+            ),
+            SizedBox(width: 8.w),
+            Text(
+              'ITEM DETAILS',
+              style: GoogleFonts.spaceGrotesk(
+                color: AppTheme.ink,
+                fontSize: 20.sp,
+                fontWeight: FontWeight.bold,
               ),
-              child: CachedNetworkImage(
-                imageUrl:
-                    'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=900&q=80',
-                fit: BoxFit.cover,
-                placeholder: (context, url) => const Center(
-                  child: CircularProgressIndicator(
+            ),
+          ],
+        ),
+        SizedBox(height: 20.h),
+        AspectRatio(
+          aspectRatio: 1,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: AppTheme.ink, width: 3),
+              boxShadow: const [
+                BoxShadow(color: AppTheme.ink, offset: Offset(4, 4)),
+              ],
+            ),
+            child: cleanImagePath.isNotEmpty
+                ? ClothingImage(
+                    path: cleanImagePath,
+                    fit: BoxFit.cover,
+                    placeholder: Center(
+                      child: CircularProgressIndicator(
+                        color: AppTheme.ink,
+                        strokeWidth: 3,
+                      ),
+                    ),
+                    errorWidget: Icon(
+                      Icons.broken_image_outlined,
+                      color: AppTheme.ink,
+                      size: 32.sp,
+                    ),
+                  )
+                : Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      color: AppTheme.ink,
+                      size: 32.sp,
+                    ),
+                  ),
+          ),
+        ),
+        if (_isTagging || _tagMessage.isNotEmpty) ...[
+          SizedBox(height: 12.h),
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+            decoration: BoxDecoration(
+              color: _tagFailed
+                  ? AppTheme.secondary.withValues(alpha: 0.12)
+                  : AppTheme.primary.withValues(alpha: 0.12),
+              border: Border.all(color: AppTheme.ink, width: 2),
+            ),
+            child: Row(
+              children: [
+                if (_isTagging)
+                  SizedBox(
+                    width: 16.w,
+                    height: 16.w,
+                    child: const CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppTheme.ink,
+                    ),
+                  )
+                else
+                  Icon(
+                    _tagFailed ? Icons.info_outline : Icons.auto_awesome,
+                    size: 18.sp,
                     color: AppTheme.ink,
-                    strokeWidth: 3,
+                  ),
+                SizedBox(width: 10.w),
+                Expanded(
+                  child: Text(
+                    _tagMessage,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12.sp,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.ink,
+                      height: 1.3,
+                    ),
                   ),
                 ),
-                errorWidget: (context, url, error) => Icon(
-                  Icons.broken_image_outlined,
-                  color: AppTheme.ink,
-                  size: 32.sp,
-                ),
-              ),
+                if (!_isTagging)
+                  TextButton(
+                    onPressed: () => _autoTag(overwrite: true),
+                    child: Text(
+                      'RE-TAG',
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 11.sp,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.ink,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
-          SizedBox(height: 20.h),
+          SizedBox(height: 6.h),
           Text(
-            'TECHNICAL SPECIFICATIONS',
-            style: GoogleFonts.spaceGrotesk(
-              color: AppTheme.ink,
-              fontSize: 12.sp,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1.2,
+            'AI tags by Google Gemini. On the free tier, images may be used '
+            "to improve Google's products. Avoid photos with people or "
+            'sensitive information.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 10.sp,
+              color: AppTheme.ink.withValues(alpha: 0.55),
+              height: 1.3,
             ),
-          ),
-          SizedBox(height: 12.h),
-          Row(
-            children: [
-              const _EditableSquareTag(
-                label: 'CATEGORY',
-                initialValue: 'Jacket',
-                color: AppTheme.primary,
-              ),
-              SizedBox(width: 16.w),
-              const _EditableSquareTag(
-                label: 'COLOR',
-                initialValue: 'Brown',
-                color: AppTheme.primary,
-              ),
-            ],
-          ),
-          SizedBox(height: 16.h),
-          Row(
-            children: [
-              const _EditableSquareTag(
-                label: 'FABRIC',
-                initialValue: 'Leather',
-                color: AppTheme.primary,
-              ),
-              SizedBox(width: 16.w),
-              const _EditableSquareTag(
-                label: 'SEASON',
-                initialValue: 'Winter',
-                color: AppTheme.secondary,
-              ),
-            ],
-          ),
-          SizedBox(height: 28.h),
-          BrutalistButton(
-            text: 'SAVE TO CLOSET',
-            backgroundColor: AppTheme.primary,
-            textColor: Colors.white,
-            icon: Icons.check,
-            onPressed: () {
-              context.go('/closet');
-            },
           ),
         ],
-      ),
+        SizedBox(height: 20.h),
+        Text(
+          'TECHNICAL SPECIFICATIONS',
+          style: GoogleFonts.spaceGrotesk(
+            color: AppTheme.ink,
+            fontSize: 12.sp,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.2,
+          ),
+        ),
+        SizedBox(height: 12.h),
+        Row(
+          children: [
+            _EditableSquareTag(
+              label: 'CATEGORY',
+              initialValue: _category,
+              color: AppTheme.primary,
+              onChanged: (value) => setState(() => _category = value),
+            ),
+            SizedBox(width: 16.w),
+            _EditableSquareTag(
+              label: 'COLOR',
+              initialValue: _color,
+              color: AppTheme.primary,
+              onChanged: (value) => setState(() => _color = value),
+            ),
+          ],
+        ),
+        SizedBox(height: 16.h),
+        Row(
+          children: [
+            _EditableSquareTag(
+              label: 'FABRIC',
+              initialValue: _fabric,
+              color: AppTheme.primary,
+              onChanged: (value) => setState(() => _fabric = value),
+            ),
+            SizedBox(width: 16.w),
+            _EditableSquareTag(
+              label: 'SEASON',
+              initialValue: _season,
+              color: AppTheme.secondary,
+              onChanged: (value) => setState(() => _season = value),
+            ),
+          ],
+        ),
+        SizedBox(height: 28.h),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Opacity(
+              opacity: _isSaving ? 0.75 : 1.0,
+              child: BrutalistButton(
+                text: _isSaving ? 'SAVING...' : 'SAVE TO CLOSET',
+                backgroundColor: AppTheme.primary,
+                textColor: Colors.white,
+                icon: _isSaving ? null : Icons.check,
+                onPressed: () {
+                  _saveToCloset();
+                },
+              ),
+            ),
+            if (_isSaving)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(captureControllerProvider);
+
+    return Scaffold(
+      backgroundColor: AppTheme.canvas,
+      body: _buildResultState(context, state),
     );
   }
 }
@@ -530,11 +1123,13 @@ class _EditableSquareTag extends StatefulWidget {
   final String label;
   final String initialValue;
   final Color color;
+  final ValueChanged<String>? onChanged;
 
   const _EditableSquareTag({
     required this.label,
     required this.initialValue,
     required this.color,
+    this.onChanged,
   });
 
   @override
@@ -551,6 +1146,19 @@ class _EditableSquareTagState extends State<_EditableSquareTag> {
     super.initState();
     _currentValue = widget.initialValue;
     _controller = TextEditingController(text: _currentValue);
+  }
+
+  @override
+  void didUpdateWidget(_EditableSquareTag oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Never write to the controller while the user is typing: the parent
+    // rebuilds on every keystroke, so syncing here would reset the caret and
+    // thrash the IME connection. External updates (AI tags) still land when the
+    // field is not being edited.
+    if (!_isEditing && oldWidget.initialValue != widget.initialValue) {
+      _currentValue = widget.initialValue;
+      _controller.text = widget.initialValue;
+    }
   }
 
   @override
@@ -627,15 +1235,20 @@ class _EditableSquareTagState extends State<_EditableSquareTag> {
                     color: Colors.white,
                   ),
                   cursorColor: Colors.white,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
                     enabledBorder: UnderlineInputBorder(
-                      borderSide: BorderSide(color: Colors.white),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.8)),
                     ),
-                    focusedBorder: UnderlineInputBorder(
+                    focusedBorder: const UnderlineInputBorder(
                       borderSide: BorderSide(color: Colors.white),
                     ),
                   ),
+                  onChanged: (value) {
+                    final nextValue = value.trim();
+                    _currentValue = nextValue;
+                    widget.onChanged?.call(nextValue);
+                  },
                   onSubmitted: (value) {
                     final nextValue = value.trim();
                     setState(() {

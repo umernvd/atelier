@@ -3,7 +3,7 @@
 *.log
 *.pyc
 *.swp
-.DS_Store
+*.DS_Store
 .atom/
 .build/
 .buildlog/
@@ -32,6 +32,33 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+.node_modules/
+node_modules/
+
+# Dart/Flutter codegen (if adopted)
+*.g.dart
+*.freezed.dart
+
+# Agent workspaces
+AGENTS.md
+.kilo/
+.kilocode/
+.agents/
+.kilo/plans/
+.kilo/command/
+.kilo/agent/
+.kilo/skills/
+.agents/skills/
+docs/ai-*.md
+docs/*-plan.md
+skills-lock.json
+.ignore
+.opencodeignore
+/docs
+
+# Supabase local dev (if using supabase start)
+supabase/.temp/
+supabase/.branches/
 
 # Symbolication related
 app.*.symbols
@@ -46,3 +73,33 @@ app.*.map.json
 
 # Secrets
 .env
+android/key.properties
+*.jks
+*.keystore
+
+# RLS pentest artifacts (supabase-audit-rls skill — local only)
+.sb-pentest-context.json
+.sb-pentest-evidence/
+
+# Local data exports taken before destructive backend cleanup (do not commit)
+/backups/
+
+# OS/Editor noise
+Thumbs.db
+*.swp
+*~
+
+# Generated files
+pre_clear_*.txt
+pre_clear_*.version.txt
+android/build/
+linux/flutter/generated_*
+macos/Flutter/GeneratedPluginRegistrant.swift
+windows/flutter/generated_*
+.vscode/
+*.orig
+*.bak
+
+# Temporary files
+*.tmp
+*.temp

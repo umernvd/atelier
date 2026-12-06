@@ -4,7 +4,7 @@ import '../theme/theme.dart';
 
 class NeoBrutalistControlButton extends StatefulWidget {
   final IconData icon;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Color backgroundColor;
   final Color iconColor;
   final double size;
@@ -55,16 +55,18 @@ class _NeoBrutalistControlButtonState extends State<NeoBrutalistControlButton> {
 
     return Semantics(
       button: true,
-      enabled: true,
+      enabled: widget.onPressed != null,
       label: widget.semanticLabel ?? widget.tooltip,
       child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: GestureDetector(
-          onTapDown: (_) => setState(() => _isPressed = true),
+          onTapDown: widget.onPressed == null
+              ? null
+              : (_) => setState(() => _isPressed = true),
           onTapUp: (_) {
             setState(() => _isPressed = false);
-            widget.onPressed();
+            widget.onPressed?.call();
           },
           onTapCancel: () => setState(() => _isPressed = false),
           child: button,

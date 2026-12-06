@@ -16,3 +16,8 @@
 # Keep Flutter plugin registrant and embedded engine hooks.
 -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
 -keep class io.flutter.embedding.** { *; }
+
+# Keep Play Core library classes for Flutter deferred components (R8 strips them otherwise).
+-keep class com.google.android.play.core.splitcompat.** { *; }
+-keep class com.google.android.play.core.splitinstall.** { *; }
+-keep class com.google.android.play.core.tasks.** { *; }

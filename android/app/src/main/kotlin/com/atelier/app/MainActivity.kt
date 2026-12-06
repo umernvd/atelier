@@ -1,5 +1,6 @@
-package com.example.atelierapp
+package com.atelier.app
 
 import io.flutter.embedding.android.FlutterActivity
 
 class MainActivity : FlutterActivity()
+

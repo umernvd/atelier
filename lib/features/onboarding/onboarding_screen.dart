@@ -1,10 +1,37 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme/theme.dart';
+import '../../core/widgets/brutalist_button.dart';
 
-class OnboardingScreen extends StatelessWidget {
+class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
+
+  @override
+  State<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends State<OnboardingScreen> {
+  bool _isSigningIn = false;
+
+  Future<void> _continueAsGuest() async {
+    setState(() => _isSigningIn = true);
+    try {
+      await Supabase.instance.client.auth.signInAnonymously();
+      if (!mounted) return;
+      context.go('/closet');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSigningIn = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Guest sign-in failed: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,105 +89,40 @@ class OnboardingScreen extends StatelessWidget {
                     textColor: Colors.white,
                     icon: Icons.arrow_forward,
                     onPressed: () {
-                      // TODO: Navigate to Sign Up
+                      context.push('/auth/sign-up');
                     },
                   ),
                   const SizedBox(height: 16),
                   BrutalistButton(
-                    text: 'LOG IN',
-                    backgroundColor: Colors.white,
-                    textColor: AppTheme.ink,
+                    text: 'SIGN IN',
+                    backgroundColor: AppTheme.primary,
+                    textColor: Colors.white,
                     onPressed: () {
-                      // TODO: Navigate to Log In
+                      context.push('/auth/sign-in');
                     },
                   ),
                   const SizedBox(height: 16),
 
                   BrutalistButton(
-                    text: 'CONTINUE AS GUEST',
-                    backgroundColor: AppTheme.secondary,
+                    text: _isSigningIn ? 'SIGNING IN...' : 'CONTINUE AS GUEST',
+                    backgroundColor: _isSigningIn
+                        ? AppTheme.primary.withValues(alpha: 0.6)
+                        : AppTheme.secondary,
                     textColor: Colors.white,
-                    onPressed: () {
-                      context.go('/closet');
-                    },
+                    onPressed: _isSigningIn ? () {} : _continueAsGuest,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Guest closet stays on this device and is cleared on sign-out.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      color: AppTheme.ink.withValues(alpha: 0.6),
+                    ),
                   ),
                 ],
               ),
               const Spacer(),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// --- REUSABLE NEO-BRUTALIST BUTTON ---
-class BrutalistButton extends StatefulWidget {
-  final String text;
-  final Color backgroundColor;
-  final Color textColor;
-  final IconData? icon;
-  final VoidCallback onPressed;
-
-  const BrutalistButton({
-    super.key,
-    required this.text,
-    required this.backgroundColor,
-    required this.textColor,
-    required this.onPressed,
-    this.icon,
-  });
-
-  @override
-  State<BrutalistButton> createState() => _BrutalistButtonState();
-}
-
-class _BrutalistButtonState extends State<BrutalistButton> {
-  bool _isPressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _isPressed = true),
-      onTapUp: (_) {
-        setState(() => _isPressed = false);
-        widget.onPressed();
-      },
-      onTapCancel: () => setState(() => _isPressed = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 100),
-        transform: Matrix4.translationValues(
-          _isPressed ? 4.0 : 0.0,
-          _isPressed ? 4.0 : 0.0,
-          0.0,
-        ),
-        decoration: BoxDecoration(
-          color: widget.backgroundColor,
-          border: Border.all(color: AppTheme.ink, width: 3),
-          boxShadow: _isPressed
-              ? []
-              : [const BoxShadow(color: AppTheme.ink, offset: Offset(4, 4))],
-        ),
-        width: double.infinity,
-        height: 64,
-        child: Center(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                widget.text,
-                style: GoogleFonts.spaceGrotesk(
-                  color: widget.textColor,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              if (widget.icon != null) ...[
-                const SizedBox(width: 8),
-                Icon(widget.icon, color: widget.textColor),
-              ],
             ],
           ),
         ),

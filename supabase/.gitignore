@@ -1,0 +1,19 @@
+# Supabase
+.branches
+.temp
+
+# Local dev database
+supabase/db/
+supabase/.temp/
+supabase/.branches/
+
+# dotenvx
+.env.keys
+.env.local
+.env.*.local
+
+# Secrets (never commit)
+.env
+.env.local
+.env.*.local
+.env.keys

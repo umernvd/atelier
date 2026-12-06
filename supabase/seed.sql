@@ -1,0 +1,12 @@
+-- Seed data for local development.
+--
+-- Schema, RLS policies, plans, quota functions, and storage policies are all
+-- created by `supabase/migrations/`. Running `supabase db reset` applies those
+-- migrations before this file, so nothing here should recreate tables or
+-- policies (doing so used to drift from production).
+--
+-- The demo user's closet lives in the remote database and is not seeded
+-- locally. To create a Pro redemption code locally:
+--
+--   insert into public.pro_codes (code, duration_days, max_redemptions)
+--   values ('ATELIER-LOCAL-0001', 30, 1);
